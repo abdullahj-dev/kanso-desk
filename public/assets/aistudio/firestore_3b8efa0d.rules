@@ -1,0 +1,158 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidCategory(category) {
+      return category in ['technical', 'account', 'academic', 'other'];
+    }
+
+    function isValidPriority(priority) {
+      return priority in ['low', 'medium', 'high'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['open', 'in_progress', 'resolved', 'closed'];
+    }
+
+    function isValidTicket(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'title', 'description',
+          'category', 'priority', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'title', 'description',
+          'category', 'priority', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 2000
+        && isValidCategory(data.category)
+        && isValidPriority(data.priority)
+        && isValidStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['authorId', 'text', 'createdAt'])
+        && data.keys().hasOnly(['authorId', 'text', 'createdAt'])
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collections
+    // -------------------------------------------------------------------------
+
+    // Admin registry: read-only own check; app never writes to admins
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Help Desk Tickets
+    match /tickets/{ticketId} {
+      allow get: if isSignedIn()
+        && isValidId(ticketId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn()
+        && isValidId(ticketId)
+        && isValidTicket(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(ticketId)
+        && isValidTicket(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerName == existing().ownerName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Admins change only status and updatedAt
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'updatedAt'
+          ]))
+          ||
+          // Owners edit only open tickets
+          (existing().ownerId == request.auth.uid
+            && existing().status == 'open'
+            && incoming().status == 'open'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'category', 'priority', 'updatedAt'
+            ]))
+        );
+
+      // Owners delete only open tickets
+      allow delete: if isSignedIn()
+        && isValidId(ticketId)
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'open';
+
+      // Ticket Messages Subcollection
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn()
+          && isValidId(ticketId)
+          && exists(/databases/$(database)/documents/tickets/$(ticketId))
+          && (
+            get(/databases/$(database)/documents/tickets/$(ticketId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+
+        allow create: if isSignedIn()
+          && isValidId(ticketId)
+          && isValidId(messageId)
+          && isValidMessage(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/tickets/$(ticketId))
+          && (
+            (get(/databases/$(database)/documents/tickets/$(ticketId)).data.ownerId == request.auth.uid
+              && get(/databases/$(database)/documents/tickets/$(ticketId)).data.status != 'closed')
+            || isAdmin()
+          );
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

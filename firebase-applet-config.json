@@ -1,0 +1,12 @@
+{
+  "projectId": "kanso-desk",
+  "appId": "1:305948227626:web:654bdc8fed666dd5e06b53",
+  "apiKey": "AIzaSyARZzv6BjWWdZRvRcXi0hjvshb9_OJ5uvQ",
+  "authDomain": "kanso-desk.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "kanso-desk.firebasestorage.app",
+  "messagingSenderId": "305948227626",
+  "measurementId": "G-6SQTRY84H3",
+  "oAuthClientId": "",
+  "recaptchaSiteKey": ""
+}
